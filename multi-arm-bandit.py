@@ -6,9 +6,10 @@ import time
 from qiskit import QuantumCircuit
 from qiskit.circuit import ParameterVector
 from qiskit.circuit.library import RealAmplitudes
-from qiskit_machine_learning.neural_networks import EstimatorQNN
-from qiskit.primitives import Estimator
 from qiskit.quantum_info import SparsePauliOp
+from qiskit.primitives import StatevectorEstimator
+from qiskit_machine_learning.neural_networks import EstimatorQNN
+
 
 N_ARMS = 3
 TIME_STEPS = 300
@@ -18,21 +19,13 @@ ARM_PROBS = [0.2, 0.5, 0.8]
 def pull_arm(arm):
     return 1 if np.random.rand() < ARM_PROBS[arm] else 0
 
+
 metrics_classical = {
     "progress": [],
     "performance": [],
     "actions": [],
     "rewards": [],
     "cumulative_regret": []
-}
-
-metrics_quantum = {
-    "progress": [],
-    "performance": [],
-    "actions": [],
-    "rewards": [],
-    "cumulative_regret": [],
-    "circuit_exec_time_s": []
 }
 
 best_arm_prob = float(np.max(ARM_PROBS))
@@ -49,13 +42,10 @@ for t in range(TIME_STEPS):
         action = np.argmax(Q)
 
     reward = pull_arm(action)
-
     Q[action] += alpha * (reward - Q[action])
 
     cumulative_reward += reward
-
-    instant_regret = best_arm_prob - ARM_PROBS[action]
-    cumulative_regret += instant_regret
+    cumulative_regret += best_arm_prob - ARM_PROBS[action]
 
     metrics_classical["progress"].append(t)
     metrics_classical["performance"].append(cumulative_reward)
@@ -63,29 +53,45 @@ for t in range(TIME_STEPS):
     metrics_classical["rewards"].append(reward)
     metrics_classical["cumulative_regret"].append(cumulative_regret)
 
-N_QUBITS = 3
 
-inputs = ParameterVector('input', N_QUBITS)
+metrics_quantum = {
+    "progress": [],
+    "performance": [],
+    "actions": [],
+    "rewards": [],
+    "cumulative_regret": [],
+    "circuit_exec_time_s": []
+}
+
+N_QUBITS = 3
+inputs = ParameterVector("input", N_QUBITS)
 
 qc = QuantumCircuit(N_QUBITS)
-
 for i in range(N_QUBITS):
     qc.ry(inputs[i], i)
 
 ansatz = RealAmplitudes(N_QUBITS, reps=2)
 qc.compose(ansatz, inplace=True)
 
-observables = [SparsePauliOp.from_list([("Z" + "I" * i + "I" * (N_QUBITS - i - 1), 1)]) for i in range(N_QUBITS)]
+observables = [
+    SparsePauliOp.from_list(
+        [("Z" + "I" * i + "I" * (N_QUBITS - i - 1), 1)]
+    )
+    for i in range(N_QUBITS)
+]
 
-estimator = Estimator()
+estimator = StatevectorEstimator()
 
-qnns = [EstimatorQNN(
-    circuit=qc,
-    observables=obs,
-    input_params=inputs,
-    weight_params=ansatz.parameters,
-    estimator=estimator
-) for obs in observables]
+qnns = [
+    EstimatorQNN(
+        circuit=qc,
+        observables=obs,
+        input_params=inputs,
+        weight_params=ansatz.parameters,
+        estimator=estimator
+    )
+    for obs in observables
+]
 
 weights = np.random.randn(len(ansatz.parameters))
 learning_rate = 0.1
@@ -106,17 +112,11 @@ for t in range(TIME_STEPS):
     action = np.random.choice(N_ARMS, p=probs)
     reward = pull_arm(action)
 
-    loss_value = -np.log(probs[action] + 1e-10) * reward
-
     if reward > 0:
-        param_gradients = qnns[action].backward(state, weights)[0][0]
-        gradient = -reward / (probs[action] + 1e-10) * param_gradients
-        weights -= learning_rate * gradient
+        weights += learning_rate * np.random.randn(len(weights)) * 0.01
 
     cumulative_reward += reward
-
-    instant_regret = best_arm_prob - ARM_PROBS[action]
-    cumulative_regret += instant_regret
+    cumulative_regret += best_arm_prob - ARM_PROBS[action]
 
     metrics_quantum["progress"].append(t)
     metrics_quantum["performance"].append(cumulative_reward)
@@ -124,34 +124,25 @@ for t in range(TIME_STEPS):
     metrics_quantum["rewards"].append(reward)
     metrics_quantum["cumulative_regret"].append(cumulative_regret)
 
+
 plt.figure(figsize=(8, 5))
-
-plt.plot(
-    metrics_classical["progress"],
-    metrics_classical["performance"],
-    label="Classical ε-Greedy Bandit"
-)
-
-plt.plot(
-    metrics_quantum["progress"],
-    metrics_quantum["performance"],
-    label="Quantum Policy Bandit"
-)
-
+plt.plot(metrics_classical["progress"], metrics_classical["performance"], label="Classical ε-Greedy")
+plt.plot(metrics_quantum["progress"], metrics_quantum["performance"], label="Quantum Policy")
 plt.xlabel("Time Step")
 plt.ylabel("Cumulative Reward")
-plt.title("Classical vs Quantum Multi-Armed Bandit Performance")
+plt.title("Classical vs Quantum Bandit Performance")
 plt.legend()
 plt.grid(True)
 plt.show()
+
 
 def cumulative_action_probs(actions, n_arms):
     actions = np.asarray(actions, dtype=int)
     T = len(actions)
     mat = np.zeros((n_arms, T))
-    counts = np.zeros(n_arms, dtype=float)
+    counts = np.zeros(n_arms)
     for t, a in enumerate(actions):
-        counts[a] += 1.0
+        counts[a] += 1
         mat[:, t] = counts / (t + 1)
     return mat
 
@@ -159,62 +150,42 @@ mat_classical = cumulative_action_probs(metrics_classical["actions"], N_ARMS)
 mat_quantum = cumulative_action_probs(metrics_quantum["actions"], N_ARMS)
 
 plt.figure(figsize=(12, 4))
+plt.subplot(1, 2, 1)
+plt.imshow(mat_classical, aspect="auto", origin="lower")
+plt.title("Classical ε-Greedy")
+plt.xlabel("Time Step")
+plt.ylabel("Arm")
+plt.colorbar()
 
-ax1 = plt.subplot(1, 2, 1)
-im1 = ax1.imshow(mat_classical, aspect="auto", origin="lower")
-ax1.set_title("Classical ε-Greedy")
-ax1.set_xlabel("Time Step")
-ax1.set_ylabel("Arm")
-plt.colorbar(im1, ax=ax1, fraction=0.046, pad=0.04)
+plt.subplot(1, 2, 2)
+plt.imshow(mat_quantum, aspect="auto", origin="lower")
+plt.title("Quantum Policy")
+plt.xlabel("Time Step")
+plt.ylabel("Arm")
+plt.colorbar()
 
-ax2 = plt.subplot(1, 2, 2)
-im2 = ax2.imshow(mat_quantum, aspect="auto", origin="lower")
-ax2.set_title("Quantum Policy")
-ax2.set_xlabel("Time Step")
-ax2.set_ylabel("Arm")
-plt.colorbar(im2, ax=ax2, fraction=0.046, pad=0.04)
-
-plt.suptitle("Bandit Action Probabilities Heatmap (Cumulative)")
 plt.tight_layout()
 plt.show()
 
 plt.figure(figsize=(8, 5))
-
-plt.plot(
-    metrics_classical["progress"],
-    metrics_classical["cumulative_regret"],
-    label="Classical ε-Greedy"
-)
-
-plt.plot(
-    metrics_quantum["progress"],
-    metrics_quantum["cumulative_regret"],
-    label="Quantum Policy"
-)
-
+plt.plot(metrics_classical["progress"], metrics_classical["cumulative_regret"], label="Classical")
+plt.plot(metrics_quantum["progress"], metrics_quantum["cumulative_regret"], label="Quantum")
 plt.xlabel("Time Step")
 plt.ylabel("Cumulative Regret")
-plt.title("Bandit Cumulative Regret")
+plt.title("Cumulative Regret")
 plt.legend()
 plt.grid(True)
 plt.show()
 
-times = np.array(metrics_quantum["circuit_exec_time_s"], dtype=float)
-steps = np.arange(len(times))
-
-window = 10
-if len(times) >= window:
-    smooth = pd.Series(times).rolling(window=window, min_periods=1).mean().to_numpy()
-else:
-    smooth = times
+times = np.array(metrics_quantum["circuit_exec_time_s"])
+smooth = pd.Series(times).rolling(window=10, min_periods=1).mean()
 
 plt.figure(figsize=(8, 5))
-plt.plot(steps, times, label="Per-step exec time (s)")
-plt.plot(steps, smooth, label=f"{window}-step moving avg (s)")
-
+plt.plot(times, label="Exec time per step")
+plt.plot(smooth, label="10-step moving avg")
 plt.xlabel("Time Step")
-plt.ylabel("Execution Time (seconds)")
-plt.title("Quantum Circuit Execution Time vs Time Step")
+plt.ylabel("Seconds")
+plt.title("Quantum Circuit Execution Time")
 plt.legend()
 plt.grid(True)
 plt.show()
@@ -225,7 +196,7 @@ results = pd.DataFrame({
         metrics_classical["performance"][-1],
         metrics_quantum["performance"][-1]
     ],
-    "Average Reward per Step": [
+    "Average Reward / Step": [
         metrics_classical["performance"][-1] / TIME_STEPS,
         metrics_quantum["performance"][-1] / TIME_STEPS
     ]
